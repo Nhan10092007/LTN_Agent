@@ -1,0 +1,13 @@
+[package]
+name = "ltn-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ltn" # Tên file thực thi tạo ra khi build (ltn / ltn.exe)
+path = "src/main.rs"  # File chứa hàm fn main()
+
+
+[dependencies]
+ltn-core.workspace = true # Lấy đúng đường dẫn ltn-core đã khai báo ở Cargo.toml gốc
