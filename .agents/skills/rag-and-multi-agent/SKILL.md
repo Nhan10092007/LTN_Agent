@@ -1,19 +1,21 @@
 ---
 name: rag-and-multi-agent
 description: >-
-  Architecture guide for ltn-rag (Local Hybrid & Agentic RAG) and Multi-Agent
-  orchestration (Subagents & Parallel Swarm). Use when guiding or reviewing
-  document/code chunking, Ollama or local embeddings, SQLite FTS5 + Vector
-  Reciprocal Rank Fusion (RRF), Agentic RAG loops (/research), subagent
-  isolation, or tokio JoinSet parallel swarms (/swarm).
+  Architecture guide for ltn-rag (3-Tier Local RAG: Hybrid RAG, Local GraphRAG,
+  and Agentic RAG) and Multi-Agent orchestration (Subagents & Parallel Swarm).
+  Use when guiding or reviewing document/code chunking, Ollama or local
+  embeddings, SQLite FTS5 + Vector Reciprocal Rank Fusion (RRF), SQLite
+  Knowledge Graph (kg_nodes/kg_edges/kg_communities), Agentic RAG routing
+  (/research), subagent isolation, or tokio JoinSet parallel swarms (/swarm).
 ---
 
-# Hybrid/Agentic RAG & Multi-Agent Playbook (`ltn-rag` & `multi_agent`)
+# 3-Tier RAG & Multi-Agent Playbook (`ltn-rag` & `multi_agent`)
 
-Use this skill for Chặng 2 (`Bài 8` and `Bài 9`). Design everything **100% local-first on SQLite + Rust** with zero external vector-database infrastructure required.
+Use this skill for Chặng 2 (`Bài 8` and `Bài 9`). Design all 3 RAG tiers **100% local-first on SQLite + Rust** with zero external vector-DB or Neo4j infrastructure required.
 
-## 1. Local Hybrid RAG (`crates/ltn-rag`)
-- **Incremental Indexing:** Store `(file_path, sha256_hash, mtime)` in SQLite. On `ltn index <dir>`, skip unchanged files, delete stale chunks for modified/removed files, and re-embed only deltas.
+## 1. Tier 1 — Standard / Hybrid RAG (Fast 1-Hop Lookup)
+Best for direct factual/code lookup (`<50ms`, zero extra LLM reasoning hops):
+- **Incremental Indexing:** Store `(file_path, sha256_hash, mtime)` in SQLite. On `ltn index <dir>`, skip unchanged files, delete stale chunks/graph edges for modified/removed files, and re-index only deltas.
 - **Structure-Aware Chunking:**
   - Markdown/docs: split along headings (`#`, `##`, `###`) with overlap and retain heading breadcrumbs (`Doc > Section > Subsection`) in metadata.
   - Source code: prefer `tree-sitter` AST boundaries (functions, structs, impl blocks) over naive fixed-character slicing; always preserve `(file_path, start_line, end_line)` for exact citations.
@@ -26,12 +28,25 @@ Use this skill for Chặng 2 (`Bài 8` and `Bài 9`). Design everything **100% l
   3. Fuse rankings using RRF: `score(d) = sum(1.0 / (k + rank_i(d)))` with `k = 60`.
   4. Return Top-K chunks with exact `path:start_line-end_line` provenance.
 
-## 2. Agentic RAG Loop (`/research`)
-Avoid naive "dump top-5 chunks once" RAG. Expose `search_knowledge(query, filter)` as a tool and drive a bounded Agentic RAG loop:
-1. **Query Rewrite / Decomposition:** Break multi-part user questions into targeted sub-queries.
-2. **Retrieve:** Execute Hybrid Search (FTS5 + Vector + RRF).
-3. **Grade Relevance:** Evaluate whether retrieved chunks actually answer the question; if coverage is weak, refine the query, inspect full source files, or fall back to web search (bounded by `max_rag_hops`, e.g. 3).
-4. **Cite:** Every factual claim must cite exact `file:line` or URL sources; refuse to fabricate missing facts.
+## 2. Tier 2 — Local GraphRAG (Multi-Hop & Global Synthesis on SQLite)
+Best for cross-document relationship queries, codebase impact analysis, and dataset-wide summaries (where top-K chunk similarity misses indirect links):
+- **SQLite Knowledge Graph Schema (No Neo4j Needed):**
+  - `kg_nodes(id, name, entity_type, description, embedding_blob, source_chunk_ids)`
+  - `kg_edges(id, src_id, dst_id, relation_type, weight, evidence_chunk_id)`
+  - `kg_communities(id, level, title, summary, node_ids_json)`
+- **Graph Construction (`ltn index --graph`):**
+  - For source code: extract deterministic AST/call/import edges via `tree-sitter` at `$0` LLM cost.
+  - For prose documents: run bounded Tier-1 local LLM extraction (`entity -> relation -> entity`) and cluster densely connected subgraphs (`petgraph` / Leiden-style community detection) to produce hierarchical **Community Summaries**.
+- **Two Retrieval Modes (`search_graph`):**
+  - **Local Graph Search:** Match seed entities via FTS5/embedding → traverse `1..=2` hops via SQLite `WITH RECURSIVE` CTE (or `petgraph`) → return connected subgraph + backing chunks.
+  - **Global Graph Search:** Score and synthesize across `kg_communities` summaries for broad questions (*"What are the main themes/risks across all 200 docs?"*).
+
+## 3. Tier 3 — Agentic RAG (Adaptive Retrieval Router & `/research`)
+Sits on top of Tier 1 and Tier 2 as a smart orchestrator. Expose `search_hybrid`, `search_graph`, and unified `search_knowledge`:
+1. **Intent Routing:** Classify query and route directly: specific symbol/fact → `Hybrid RAG`; multi-hop relationship or corpus-wide summary → `GraphRAG`; complex open-ended question → combined multi-step loop.
+2. **Query Rewrite / Decomposition:** Break multi-part user questions into targeted sub-queries.
+3. **Grade Relevance & Self-Correct:** Evaluate whether retrieved evidence answers the question; if coverage is weak, expand via graph neighbors, read full source files, or fall back to web search (bounded by `max_rag_hops`, e.g. 3).
+4. **Cite:** Every factual claim must cite exact `file:line`, graph path, or URL sources; refuse to fabricate missing facts.
 
 ## 3. Multi-Agent Engine (`Subagents` & `/swarm`)
 Keep Multi-Agent practical, bounded, and deadlock-free:
