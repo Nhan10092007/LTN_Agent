@@ -40,3 +40,16 @@ When guiding or reviewing `crates/ltn-core/src/llm/openai_compat.rs`:
 - **Context Surgery (`/context`):** Estimate token counts per block (system prompt, `LTN.md`, tool schemas, each message/tool output) and support `/context prune <msg_id>` to replace bulky tool outputs with a short placeholder without wiping the session.
 - **Planning Mode (`/plan`):** Restrict `ToolRegistry` to `RiskTier::ReadOnly` (plus writing the plan artifact only if explicitly permitted), enforce generating `plan.md`, and wait for explicit user approval before restoring write/shell tools.
 - **Deterministic Testing:** Always test `Agent::run_turn` with a scripted `MockLlmProvider` queue verifying multi-step tool loops, `Deny` blocking, loop detection, and verifier retries.
+
+## 5. Claude-Code-Grade Harness & Tool Craftsmanship
+Apply these high-leverage engineering details across Bài 3–6 so the agent feels fast, sharp, and reliable even on local Ollama models:
+- **Precision File & Search Tools:**
+  - `read_file` MUST prefix 1-based line numbers (`1: ...`) and support `(start_line, end_line)` ranges to prevent dumping huge files into context.
+  - `edit_file` uses exact `(old_str, new_str)` replacement with **uniqueness validation** (reject ambiguous multi-match edits and instruct the LLM to include more surrounding context) and enforces a **Read-Before-Edit** check on files modified during the session.
+  - Provide dedicated `grep_search` and `glob_files` tools built on the `ignore` crate (`ripgrep` core) so `.gitignore`, `target/`, and `node_modules/` are skipped automatically instead of relying on noisy shell `find`/`grep`.
+- **Prefix KV Cache Stability:** Keep the prompt prefix byte-identical across turns (System Prompt + `LTN.md` + `ToolDefinition` list **sorted deterministically by name** — never iterate an unsorted `HashMap`!). Inject dynamic per-turn state (timestamps, Pinned Constraints, fresh git status) at the **tail** of the conversation so Ollama KV cache and cloud prompt caches stay hot.
+- **Head + Tail Output Truncation & Actionable Errors:** Truncate long tool/shell outputs by keeping the first ~40 lines and last ~80 lines (hiding the middle and saving full output to a temp log path under `.ltn/tmp/`). Return actionable error messages telling the LLM what failed and how to recover.
+- **Parallel Read-Only Tool Execution:** When the LLM requests multiple `RiskTier::ReadOnly` tools in one turn, run them concurrently (`futures::future::join_all`) while executing write/shell tools sequentially through `PermissionFirewall`.
+- **Local Model Resilience (Ollama 7B–32B):** Keep tool JSON schemas flat and minimal, add lightweight JSON repair / validation feedback on malformed tool-call arguments, and trigger Auto-Compact early (70–75% of model context window).
+- **Terminal Micro-UX (`ltn-cli`):** Render colored unified diffs (via `similar` + `owo-colors`) directly above `edit_file` `[y/N/a]` approval prompts, and handle `Ctrl+C` (`tokio::signal::ctrl_c`) by cancelling only the active turn/tool call without exiting the REPL.
+- **Eval-Driven Iteration (`ltn-eval`):** Validate prompt, tool-schema, and truncation changes against a repeatable headless scenario suite (tracking pass rate, steps, and tokens) rather than tuning by intuition.

@@ -48,14 +48,16 @@ Sits on top of Tier 1 and Tier 2 as a smart orchestrator. Expose `search_hybrid`
 3. **Grade Relevance & Self-Correct:** Evaluate whether retrieved evidence answers the question; if coverage is weak, expand via graph neighbors, read full source files, or fall back to web search (bounded by `max_rag_hops`, e.g. 3).
 4. **Cite:** Every factual claim must cite exact `file:line`, graph path, or URL sources; refuse to fabricate missing facts.
 
-## 3. Multi-Agent Engine (`Subagents` & `/swarm`)
+## 4. Multi-Agent Fleet (`Subagents`, Orca-Style Orchestration & `/swarm`)
 Keep Multi-Agent practical, bounded, and deadlock-free:
-- **Scoped Subagent Roles (Least Privilege):**
-  - `researcher`: **Read-Only** `ToolRegistry` (`read_file`, `list_files`, `search_knowledge`, web fetch). Returns a compact report so Parent's main context stays clean.
-  - `builder`: Write/Shell tools scoped to its assigned files or isolated Git Worktree.
-  - `reviewer`: **Read-Only + Test runner** — independently inspects diff & runs verification checks (never shares the builder's self-confirming bias).
-- **Parallel Fan-Out / Map-Reduce (`/swarm`):**
-  - Use `tokio::task::JoinSet` to run independent worker tasks concurrently with bounded concurrency (`tokio::sync::Semaphore`, e.g. max 3–4 parallel workers to avoid overwhelming local Ollama VRAM!).
-  - Share a single `Arc<BudgetGovernor>` across parent + all child agents so parallel execution can never breach token/cost caps.
-  - Record `agent_id` and `parent_session_id` on every `flight_log` entry for full traceability.
+- **Cross-Model Role Routing & Adversarial Review:**
+  - `researcher`: **Read-Only** `ToolRegistry` (`read_file`, `list_files`, `search_knowledge`, web/social pulse). Runs on a fast/cheap model and returns a compact report so Parent's main context stays clean.
+  - `builder`: Write/Shell tools scoped to its assigned files or isolated Git Worktree, routed to the strongest coding model.
+  - `reviewer`: **Read-Only + Test runner** — intentionally configurable to a **different model family** than `builder` (adversarial review) to avoid single-model confirmation bias.
+- **Heterogeneous Fleet & External CLI Worker Adapter (Orca-Style):**
+  - Abstract worker execution behind an `AgentWorker` trait supporting both native `ltn-core` subagents and external CLI agents installed on the user's machine (`claude -p`, `codex`, `opencode`) — each isolated in its own **Git Worktree** with `.worktreeinclude`.
+- **DAG Coordinator & Parallel Swarm (`/swarm`):**
+  - Support both Fan-Out/Map-Reduce and explicit **Task Dependency DAGs** (`JoinSet` + `tokio::sync::Semaphore`, e.g. max 3–4 concurrent workers to avoid overwhelming local Ollama VRAM).
+  - Share a single `Arc<BudgetGovernor>` across parent + all child/external workers so parallel execution can never breach token/cost caps.
+  - Record `agent_id`, `worker_backend`, and `parent_session_id` on every `flight_log` entry for full traceability.
 - **Shared Bot Thread:** Broadcast worker milestones and messages on a shared event channel / SQLite board so the user can monitor live progress and `@mention` a specific worker to steer it mid-flight.
