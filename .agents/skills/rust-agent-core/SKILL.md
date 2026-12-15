@@ -16,8 +16,10 @@ Reference playbook for Chặng 1 (Bài 2–6). Always preserve strict separation
 Keep all external boundaries behind `Send + Sync` async traits so `ltn-core` works identically in CLI, Daemon, Web UI, and offline unit tests:
 - `LlmProvider`: accepts `&[Message]`, `&[ToolDefinition]`, and an `mpsc::Sender<StreamEvent>` (or returns a stream), returning the final assembled `LlmResponse` (text + `Vec<ToolCall>` + token usage).
 - `Tool`: exposes `name()`, `description()`, `parameters_schema() -> serde_json::Value`, `risk_tier() -> RiskTier`, and `execute(args: serde_json::Value, ctx: &ToolContext) -> Result<ToolOutput, LtnError>`.
+- `ExecutionBackend`: async command-execution abstraction (`LocalBackend` in Bài 4; extensible to `Worktree`, `Docker`, and `SSH` backends without touching `ltn-core` ReAct logic).
 - `ApprovalHandler`: async callback returning `ApprovalDecision { AllowOnce, AllowForSession, Deny(Option<String>) }`.
-- `AgentEvent`: enum emitted by `Agent::run_turn` (`Token`, `ToolRequested`, `ToolApproved`, `ToolDenied`, `ToolResult`, `HookTriggered`, `LoopDetected`, `VerifierFailed`, `Done`).
+- `AgentEvent`: enum emitted by `Agent::run_turn` (`Token`, `ToolRequested`, `ToolApproved`, `ToolDenied`, `ToolResult`, `HookTriggered`, `Steered`, `LoopDetected`, `VerifierFailed`, `Done`).
+- **Mid-Turn Steering & Queue:** Accept an optional `tokio::sync::mpsc::Receiver<SteeringMessage>` polled between ReAct steps so callers can steer mid-turn or queue follow-up prompts without cancelling active state.
 
 ## 2. Ollama / OpenAI-Compatible SSE Streaming Pitfalls
 When guiding or reviewing `crates/ltn-core/src/llm/openai_compat.rs`:
@@ -35,8 +37,9 @@ When guiding or reviewing `crates/ltn-core/src/llm/openai_compat.rs`:
 - **Proof-of-Work Verifier Gate:** Before returning `Done`, run configured verifier command(s) or file/schema assertions; on failure, append failure output as a feedback turn and continue loop (subject to `max_steps`).
 
 ## 4. SQLite Memory, `/context`, `/compact`, `/rewind` & `/plan`
-- **SQLite + Tokio:** `rusqlite::Connection` is `!Sync`. Wrap access in a dedicated `MemoryStore` behind `Arc<tokio::sync::Mutex<Connection>>` or offload heavy queries via `tokio::task::spawn_blocking`. Enable `PRAGMA journal_mode = WAL;` and `PRAGMA foreign_keys = ON;`.
-- **Checkpoints for `/rewind <step>`:** Before any `write_file` / `edit_file` mutates disk, record the file's previous bytes (or `None` if newly created) linked to the current `checkpoint_id` in SQLite so `/rewind` restores both conversation rows and file contents cleanly.
+- **SQLite + Transparent Markdown Memory:** `rusqlite::Connection` is `!Sync`. Wrap access in a dedicated `MemoryStore` behind `Arc<tokio::sync::Mutex<Connection>>` or offload heavy queries via `tokio::task::spawn_blocking`. Enable `PRAGMA journal_mode = WAL;` and `PRAGMA foreign_keys = ON;`. Index `messages` with FTS5 for **Cross-Session Search**, sync durable memories to human-readable `SOUL.md` / `USER.md` / `MEMORY.md` / `memory/YYYY-MM-DD.md`, and enforce **Write-Time Provenance** to prevent memory poisoning from untrusted inputs.
+- **Per-Tool-Call Checkpoints for `/rewind <step>`:** Before any `write_file` / `edit_file` mutates disk, record the file's previous bytes (or `None` if newly created) linked to the current `checkpoint_id` in SQLite so `/rewind` restores both conversation rows and file contents cleanly.
+- **Standards-Compliant Skills & Recipes:** Load skills following the `agentskills.io` `SKILL.md` format and support GitOps-friendly **YAML Recipes & Subrecipes** (`prompt + MCPs + env + params`).
 - **Context Surgery (`/context`):** Estimate token counts per block (system prompt, `LTN.md`, tool schemas, each message/tool output) and support `/context prune <msg_id>` to replace bulky tool outputs with a short placeholder without wiping the session.
 - **Planning Mode (`/plan`):** Restrict `ToolRegistry` to `RiskTier::ReadOnly` (plus writing the plan artifact only if explicitly permitted), enforce generating `plan.md`, and wait for explicit user approval before restoring write/shell tools.
 - **Deterministic Testing:** Always test `Agent::run_turn` with a scripted `MockLlmProvider` queue verifying multi-step tool loops, `Deny` blocking, loop detection, and verifier retries.

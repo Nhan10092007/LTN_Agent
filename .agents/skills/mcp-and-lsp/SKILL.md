@@ -35,7 +35,7 @@ Every `StdioMcpClient` MUST follow the exact handshake order before calling tool
 - **`McpToolAdapter`:** Wrap each remote MCP tool behind `ltn_core::Tool`, namespacing tool names as `<server>__<tool>` (avoiding collisions across servers) and defaulting `RiskTier` to `RequiresApproval` unless overridden in config.
 - **Dynamic Tool Router (`Bài 14`):**
   - Index `(server_id, tool_name, description, schema_keywords)` into a SQLite `FTS5` virtual table (`mcp_tools_fts`) when servers connect.
-  - Per LLM turn, query Top-K (default `8`) tools matching the user intent using BM25 ranking + always include core tools and 1 meta-tool `ltn_discover_tools(query)` so the LLM can pull additional tools on demand without paying prompt-bloat tax across 20–50 servers.
+  - Per LLM turn, keep the core/base tool prefix sorted and immutable (preserving KV/Prompt Cache hit rates), and append Top-K (default `8`) matching tools plus `ltn_discover_tools(query)` at the tail (or inject discovered tool schemas lazily) so the LLM can pull additional tools on demand without paying prompt-bloat tax across 20–50 servers.
 
 ## 4. Reactive 24/7 Triggers & Native `rmcp` Servers
 - Standard MCP is pull-only (`Agent -> App`). For 24/7 operation, pair connectors with a Tier-0 `Trigger` (MCP resource subscription, webhook, or lightweight Rust poller) emitting `DaemonEvent`s at `$0` LLM cost.

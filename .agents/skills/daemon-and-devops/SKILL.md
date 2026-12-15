@@ -12,13 +12,15 @@ description: >-
 
 Use this skill for Chặng 1 CI (`Bài 1`), Chặng 3 Daemon/Docker (`Bài 10–13`), Chặng 4 Crystallize/Sandbox (`Bài 14–15`), and Chặng 5 Release (`Bài 17`).
 
-## 1. 24/7 Daemon & Durable Execution (SQLite WAL)
+## 1. 24/7 Orca-Style Multi-Bot Fleet, External Bot Bridges & Durable Execution (SQLite WAL)
 - **Tier-0 `$0-Token` First:** Cron timers, filesystem watchers (`notify`), and HTTP/RSS diff pollers MUST run natively in Rust on `tokio::select!` without calling any LLM until a trigger condition actually matches.
+- **24/7 Multi-Bot Fleet (`BotFleetSupervisor`):** Treat the 24/7 daemon as an Orca-style control plane managing N independent bots (`Idle = 0MB RAM`, spawned on demand behind a `Semaphore`) — each with isolated `memory_namespace`, workspace/worktree, `PolicyConfig`, and `BudgetGovernor`. Bots run independently 24/7 and only escalate to a short-lived `/swarm` DAG when tackling complex multi-part tasks.
+- **Heterogeneous External Bot Bridges & Zero-Trust Guard:** Support unifying external open-source and cloud bots (`A2A`, `Remote MCP`, `Webhook`, `ExternalCli`/`ACP`, and `SurfaceBridge` via Email/Slack/Discord/Notion for closed cloud bots like Grok Bot / Claude Duet) behind `trait BotAdapter: Send + Sync`. Tag all external outputs with `TrustLevel::ExternalAgent` so they NEVER auto-execute `RequiresApproval` tools and MUST pass `PermissionFirewall` + Bidirectional Acceptance Gate to prevent Cross-Agent Prompt Injection.
 - **Durable Step State Machine (Mini-Temporal in SQLite):**
   - Persist workflow runs and each step's `(run_id, step_idx, status, input_json, output_json, updated_at)` in SQLite with `PRAGMA journal_mode = WAL;`.
   - Valid step states: `pending -> running -> completed | failed | waiting_approval`.
   - On daemon restart (power loss, laptop sleep, network drop), scan for `running` / `pending` runs and resume from the first non-`completed` step instead of replaying finished steps.
-- **Proactive Heartbeat:** Schedule a periodic low-cost scan (Tier-1 local/fast model) across connected sources to surface conflicts, missed follow-ups, or anomalies into `brief_items` (respecting Quiet Hours in the Notification Hub).
+- **Proactive Heartbeat & "Dreaming" Memory Consolidation:** Schedule a periodic low-cost scan (Tier-1 local/fast model) across connected sources to surface conflicts, missed follow-ups, or anomalies into `brief_items` (respecting Quiet Hours in the Notification Hub), and run idle background consolidation ("dreaming") to deduplicate `memory/YYYY-MM-DD.md` into `MEMORY.md` while validating write-time provenance.
 
 ## 2. Crystallize, Self-Healing & Git Worktree Sandbox
 - **Crystallize (`/crystallize`):** Convert a proven interactive sequence into a versioned deterministic workflow artifact under `.ltn/workflows/` executed at `$0` token cost.

@@ -22,6 +22,7 @@ Best for direct factual/code lookup (`<50ms`, zero extra LLM reasoning hops):
 - **Local Embeddings & Storage:**
   - Call Ollama `/api/embeddings` (e.g., `nomic-embed-text`) or `fastembed` in Rust.
   - Store normalized `f32` vectors as compact little-endian byte blobs (`BLOB`) in SQLite (`chunks` table) alongside a synchronized `FTS5` virtual table (`chunks_fts`).
+- **AST Repository Map (`repo_map`, `$0` embedding):** Use `tree-sitter` to extract top-level symbol signatures and cross-file reference edges, ranking definitions via PageRank into a compact `~1k–2k` token codebase overview injected at session start — dramatically boosting local Ollama 7B–14B navigation.
 - **Hybrid Retrieval + Reciprocal Rank Fusion (RRF):**
   1. Run BM25 keyword search on `chunks_fts` (top `N`, e.g. 20) — excels at exact identifiers, error codes, and symbols.
   2. Run cosine similarity search over embedding vectors (top `N`) — excels at semantic meaning.
@@ -48,16 +49,23 @@ Sits on top of Tier 1 and Tier 2 as a smart orchestrator. Expose `search_hybrid`
 3. **Grade Relevance & Self-Correct:** Evaluate whether retrieved evidence answers the question; if coverage is weak, expand via graph neighbors, read full source files, or fall back to web search (bounded by `max_rag_hops`, e.g. 3).
 4. **Cite:** Every factual claim must cite exact `file:line`, graph path, or URL sources; refuse to fabricate missing facts.
 
-## 4. Multi-Agent Fleet (`Subagents`, Orca-Style Orchestration & `/swarm`)
-Keep Multi-Agent practical, bounded, and deadlock-free:
+## 3.5. Bidirectional RAG — Safe Write-Back Gate (`writeback.rs`)
+Never blindly index raw LLM responses back into SQLite (prevents **Hallucination Pollution**). Route every candidate write-back insight through a deterministic **Multi-Stage Acceptance Gate** before inserting into `chunks` / `kg_nodes` / `kg_edges`:
+1. **Grounding / Verifier Check:** Require backing evidence (cited source chunks, verified tool/command output, or passed `VerifierGate`).
+2. **Attribution & Provenance Check:** Attach immutable provenance metadata (`source_kind`, `session_id`, `citation`, `trust_level`); reject write-backs originating from untrusted external inputs (unwhitelisted chat/email/web pages).
+3. **Novelty & Dedup Check:** Query FTS5/cosine similarity against existing chunks/nodes; skip or merge near-duplicates so the corpus stays dense and high-signal.
+
+## 4. Multi-Agent Swarm (`/swarm`) & Unified Orca Fleet (Builder + 24/7 Operator)
+Keep **Swarm** (Bài 9: multiple agents collaborating via DAG on **one** complex goal) clearly distinct from **Orca Fleet** (parallel independent slots sharing `fleet.rs` / `trait BotAdapter` across **BOTH** modes: **Builder Mode `ltn fleet`** for parallel multi-vendor coding agents on isolated Git Worktrees, and **24/7 Operator Mode `BotFleetSupervisor`** in Bài 10 for independent 24/7 life/work bots + external A2A/MCP/Cloud Bot bridges). Keep Multi-Agent practical, bounded, and deadlock-free:
 - **Cross-Model Role Routing & Adversarial Review:**
   - `researcher`: **Read-Only** `ToolRegistry` (`read_file`, `list_files`, `search_knowledge`, web/social pulse). Runs on a fast/cheap model and returns a compact report so Parent's main context stays clean.
   - `builder`: Write/Shell tools scoped to its assigned files or isolated Git Worktree, routed to the strongest coding model.
   - `reviewer`: **Read-Only + Test runner** — intentionally configurable to a **different model family** than `builder` (adversarial review) to avoid single-model confirmation bias.
-- **Heterogeneous Fleet & External CLI Worker Adapter (Orca-Style):**
-  - Abstract worker execution behind an `AgentWorker` trait supporting both native `ltn-core` subagents and external CLI agents installed on the user's machine (`claude -p`, `codex`, `opencode`) — each isolated in its own **Git Worktree** with `.worktreeinclude`.
-- **DAG Coordinator & Parallel Swarm (`/swarm`):**
+- **Heterogeneous Fleet & External CLI / ACP Worker Adapter (Orca-Style):**
+  - Abstract worker execution behind an `AgentWorker` trait supporting both native `ltn-core` subagents and external CLI/ACP (**Agent Client Protocol**) agents installed on the user's machine (`claude -p`, `codex`, `opencode`) — each isolated in its own **Git Worktree** with `.worktreeinclude`.
+- **DAG Coordinator, Recursive-Spawn Guard & Parallel Swarm (`/swarm`):**
   - Support both Fan-Out/Map-Reduce and explicit **Task Dependency DAGs** (`JoinSet` + `tokio::sync::Semaphore`, e.g. max 3–4 concurrent workers to avoid overwhelming local Ollama VRAM).
+  - Enforce a **Recursive-Spawn & Extension-Escalation Guard** so child subagents cannot recursively spawn unbounded subtrees or enable MCP servers outside their granted allowlist.
   - Share a single `Arc<BudgetGovernor>` across parent + all child/external workers so parallel execution can never breach token/cost caps.
   - Record `agent_id`, `worker_backend`, and `parent_session_id` on every `flight_log` entry for full traceability.
 - **Shared Bot Thread:** Broadcast worker milestones and messages on a shared event channel / SQLite board so the user can monitor live progress and `@mention` a specific worker to steer it mid-flight.

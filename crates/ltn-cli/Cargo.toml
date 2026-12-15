@@ -11,3 +11,4 @@ path = "src/main.rs"  # File chứa hàm fn main()
 
 [dependencies]
 ltn-core.workspace = true # Lấy đúng đường dẫn ltn-core đã khai báo ở Cargo.toml gốc
+anyhow.workspace = true
