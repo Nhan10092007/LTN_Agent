@@ -1,5 +1,6 @@
 pub mod config;
 pub mod error;
+pub mod instructions;
 
 pub use config::AppConfig;
 pub use error::{LtnError, Result};
