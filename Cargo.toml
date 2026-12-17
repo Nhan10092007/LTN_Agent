@@ -18,5 +18,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 toml = "0.8"
 dirs = "6"
 tempfile = "3"
+async-trait = "0.1"
+futures-util = "0.3"
 
 ltn-core = { path = "crates/ltn-core" }
