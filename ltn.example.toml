@@ -1,0 +1,20 @@
+# Copy this file to `ltn.toml` in your project root or `~/.config/ltn/config.toml`
+# Precedence: Env (LTN_BASE_URL, LTN_MODEL, LTN_API_KEY) > ./ltn.toml > Global > Default
+
+[llm]
+base_url = "http://localhost:11434/v1"
+model = "qwen2.5-coder:7b"
+# api_key = "sk-..." # Prefer LTN_API_KEY environment variable
+
+[agent]
+max_steps = 15
+effort = "medium" # "low" | "medium" | "high"
+
+# [[agent.additional_workspaces]]
+# path = "../shared-lib"
+# access = "read-only" # "read-only" | "read-write"
+
+[policy]
+allow = ["Read(*)"]
+ask = ["Shell(git push *)"]
+deny = ["Read(.env*)", "Read(**/.env*)"]
